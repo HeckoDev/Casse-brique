@@ -1,4 +1,8 @@
 #include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdbool.h>
+#include <math.h>
+#define _DEFAULT_SOURCE
 #include <unistd.h>
 #include "function.h"
 
@@ -6,146 +10,194 @@
 #define WINDOW_HEIGHT 920
 #define FPS 60
 
-#define LIGNE 6
-#define COL 10
+#define ROWS 6
+#define COLS 10
+#define SPACING_X 20
+#define SPACING_Y 20
+#define BRICK_WIDTH 47
+#define BRICK_HEIGHT 20
 
-#define ECARTA 20
-#define ECARTO 20
+#define BALL_RADIUS 5
+#define INITIAL_BALL_SPEED 5.0
 
-#define LONGEUR 47
-#define HAUTEUR 20
+#define PADDLE_WIDTH 140
+#define PADDLE_HEIGHT 10
+#define PADDLE_SPEED 35
 
-#define R 5
+typedef struct {
+    int x, y;
+    int width, height;
+    int life;
+    bool active;
+} Brick;
 
+typedef struct {
+    double x, y;
+    double vx, vy;
+    int radius;
+} Ball;
 
-// pad
-int pos_pad_x = 700/2-70;
-int pos_pad_y = 900;
-int speedx = 35;
-int longeur_pad = 140;
-int Drawpaddel();
+typedef struct {
+    int x, y;
+    int width, height;
+    int speed;
+} Paddle;
 
-// bloc
-int Drawbloc();
+Brick level[ROWS][COLS];
+Ball ball;
+Paddle paddle;
 
-int posbX;
-int posbY;
-int inittab();
-int L = LIGNE;
-
-
-// ball
-int Drawballe();
-double speedballx ;
-double speedbally ;
-int posballx = 350;
-int posbally = 880;
-
-// Colision
-int Drawcol();
-int DetecCol();
-
-int life = 3;
-
-// win
-int win();
-
-
-//	Reset
-int reset();
-int reset_game  = 0;
-
-//****Structure**brique****//
-struct brick
-{
-	int posbx;
-	int posby;
-	int posbx2;
-	int posby2;
-	int alive;
-	int brick;
-	
-};
-
-struct brick level[LIGNE][COL];
-
-int Game_Over();
-int game_over;
-// Score
+int lives = 3;
 int score = 0;
+bool game_running = false;
+bool game_over = false;
+bool victory = false;
+bool reset_requested = false;
 
-void drawGame(){
-    /* Ici je dessine mon jeu
-     * exemple position x, y modifiés dans KeyPressed() et utilisés pour
-     * pouvoir deplacer la figure à chaque boucle de gameLoop()
-     */
+void initialize_game(void);
+void initialize_bricks(void);
+void draw_game(void);
+void draw_paddle(void);
+void draw_ball(void);
+void draw_bricks(void);
+void update_ball(void);
+void check_collisions(void);
+bool ball_paddle_collision(void);
+bool ball_brick_collision(int i, int j);
+void handle_game_over(void);
+void check_victory(void);
+void reset_game(void);
+void display_score(void);
+
+void initialize_game(void) {
+    paddle.x = WINDOW_WIDTH / 2 - PADDLE_WIDTH / 2;
+    paddle.y = 900;
+    paddle.width = PADDLE_WIDTH;
+    paddle.height = PADDLE_HEIGHT;
+    paddle.speed = PADDLE_SPEED;
+    
+    ball.x = WINDOW_WIDTH / 2;
+    ball.y = paddle.y - 20;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.radius = BALL_RADIUS;
+    
+    lives = 3;
+    score = 0;
+    game_running = false;
+    game_over = false;
+    victory = false;
+    reset_requested = false;
+    
+    initialize_bricks();
+}
+
+void initialize_bricks(void) {
+    int pos_x = SPACING_X;
+    int pos_y = SPACING_Y;
+    
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            level[i][j].x = pos_x;
+            level[i][j].y = pos_y;
+            level[i][j].width = BRICK_WIDTH;
+            level[i][j].height = BRICK_HEIGHT;
+            level[i][j].life = 2;
+            level[i][j].active = true;
+            
+            pos_x += BRICK_WIDTH + SPACING_X;
+        }
+        pos_x = SPACING_X;
+        pos_y += BRICK_HEIGHT + SPACING_Y;
+    }
+}
+
+void drawGame() {
     clear();
     
-    reset();
-    Game_Over();
-    Drawbloc();
-    Drawballe();
-    Drawpaddel();
-    Drawcol();
-    DetecCol();
-    win();
-
-    actualize();
-    usleep(1000000 / FPS); // 60 images par seconde | 1000000 = 1 seconde
-}
-void KeyPressed(SDL_Keycode touche){
-    /** @brief event.key.keysym.sym renvoi la touche appuyé
-     *
-     */
-    switch (touche) {
-        // Voir doc SDL_Keycode pour plus de touches https://wiki.libsdl.org/SDL_Keycode
-        // ici exemple ou appuyer sur les touches Q | D modifie x (position du carré dans drawGame())
+    if (reset_requested) {
+        reset_game();
+        reset_requested = false;
+    }
+    
+    if (!game_over) {
+        draw_bricks();
+        draw_paddle();
+        draw_ball();
         
-        case SDLK_q:						/*	utlisation de la touche q	*/
-            //touche q appuyé
-            printf("Q\n");
-            if(pos_pad_x > 10)				/*	on déplace le paddel vers la gauche	*/
-            pos_pad_x = pos_pad_x - speedx;
+        if (game_running) {
+            update_ball();
+            check_collisions();
+            check_victory();
+        }
+        
+        handle_game_over();
+    } else {
+        if (victory) {
+            changeColor(0, 255, 0);
+        } else {
+            changeColor(255, 0, 0);
+            if (lives <= 0) {
+                sprite(WINDOW_WIDTH/2-211, 410, "image/gameover.bmp");
+            }
+        }
+    }
+    
+    display_score();
+    actualize();
+    usleep(1000000 / FPS);
+}
+void KeyPressed(SDL_Keycode touche) {
+    switch (touche) {
+        case SDLK_q:
+        case SDLK_LEFT:
+            if (paddle.x > 0) {
+                paddle.x -= paddle.speed;
+                if (paddle.x < 0) paddle.x = 0;
+            }
             break;
         
-        case SDLK_d:						/*	utlisation de la touche d	*/
-            //touche d appuyé
-            printf("D\n");
-            if(pos_pad_x <= 530)			/*	on déplace le paddel vers la droite	*/
-            pos_pad_x = pos_pad_x + speedx;
+        case SDLK_d:
+        case SDLK_RIGHT:
+            if (paddle.x < WINDOW_WIDTH - paddle.width) {
+                paddle.x += paddle.speed;
+                if (paddle.x > WINDOW_WIDTH - paddle.width) {
+                    paddle.x = WINDOW_WIDTH - paddle.width;
+                }
+            }
             break;
 
         case SDLK_SPACE:
-            //touche espace appuyé
-            printf("Espace\n");
-            
- 			speedballx = 0;
-			speedbally = -2;
-			game_over = 0;  
+            if (!game_running && !game_over) {
+                ball.vx = 0;
+                ball.vy = -INITIAL_BALL_SPEED;
+                game_running = true;
+            } else if (game_over && lives > 0) {
+                ball.x = WINDOW_WIDTH / 2;
+                ball.y = paddle.y - 20;
+                ball.vx = 0;
+                ball.vy = 0;
+                game_running = false;
+                game_over = false;
+            }
+            break;
 
-			break;
-
-		case SDLK_r:
-			//touche R reset  
-			printf("Reset\n");
-			reset_game = 1;
-
-
-
+        case SDLK_r:
+            reset_requested = true;
             break;
 
         case SDLK_p:
-            //touche P appuyé
-            printf("P\n");
-
-			speedballx = 2;
-			speedbally = -2;
-
+            if (!game_running && !game_over) {
+                ball.vx = INITIAL_BALL_SPEED;
+                ball.vy = -INITIAL_BALL_SPEED;
+                game_running = true;
+            }
             break;
-            			
+            
         case SDLK_ESCAPE:
             freeAndTerminate();
             break;
+            
         default:
             break;
     }
@@ -156,28 +208,14 @@ void joyButtonPressed(){
 void gameLoop() {
     int programLaunched = 1;
     while (programLaunched == 1) {
-        // Boucle pour garder le programme ouvert
-        // lorsque programLaunched est different de 1
-        // on sort de la boucle, donc de la fonction
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            // boucle pour la gestion d'évenement
             switch (event.type) {
-                /** event.type renvoi le type d'evenement qui se passe
-                 * (si on appuie sur une touche, clique de souris...)
-                 * en fonction du type d'évènement on à alors
-                 * différentes information accessibles
-                 * voir doc pour plus d'event https://wiki.libsdl.org/SDL_EventType
-                 */
                 case SDL_QUIT:
-                    // quand on clique sur fermer la fénêtre en haut à droite
                     programLaunched = 0;
                     break;
                 case SDL_MOUSEBUTTONUP:
-                    /* clique de la souris
-                     * event.motion.y | event.motion.x pour les positions de la souris
-                     */
-                    printf("position de la souris x : %d , y : %d\n", event.motion.x, event.motion.y);
+                    printf("Mouse position x: %d, y: %d\n", event.motion.x, event.motion.y);
                     break;
                 case SDL_KEYDOWN:
                     KeyPressed(event.key.keysym.sym);
@@ -188,269 +226,152 @@ void gameLoop() {
                     break;
             }
         }
-        /* coder ici pour que le code s'execute après chaque évenement
-         * exemple dessiner un carré avec position int x, int y qu'on peut
-         * deplacer lorsqu'on appuie sur une touche
-         */
         
         drawGame();
-        
     }
 }
 
-int main(){
-    /** @description 3 fonctions dans le main qui permettent de créer l'application et la maintenir ouverte :
-     *  init(...) : initialiser la SDL/ fenêtre
-     *  gameLoop() : boucle de jeu dans laquelle l'application reste ouverte
-     *  freeAndTerminate() : quitte le programme proprement
-     */
-	reset();
+int main() {
     init(WINDOW_WIDTH, WINDOW_HEIGHT);
-
-    game_over = 1;
-
-    Game_Over();
-    DetecCol();
-    inittab();
-    
-
+    initialize_game();
     gameLoop();
-
-    printf("Fin du programme\n");
+    printf("End of program\n");
     freeAndTerminate();
+    return 0;
 }
 
-int reset()
-{
-	if(reset_game == 1)
-	{
-		clear();
-		actualize();
-		
-	}
+void reset_game(void) {
+    initialize_game();
 }
 
-/*		paddel		*/	/*	ici on crée le paddel	*/
-
-int Drawpaddel(){ 
-	
-	changeColor( 112, 255, 144 );			/*	couleur du paddel	*/
-	drawRect(pos_pad_x, pos_pad_y, longeur_pad, 10);/*	on crée le rectangle avec la fonction drawRect	*/
-											/*	le pad bouge avec pos_pad qui modifié avec les touches 88 & 95	*/	
-
+void draw_paddle(void) {
+    changeColor(112, 255, 144);
+    drawRect(paddle.x, paddle.y, paddle.width, paddle.height);
 }
 
-/*		Balle		*/ /*	ici on crée la balle	*/
-int Drawballe(){
-
-	
-	posballx = posballx + speedballx;		/*	initialisation du mouvement de la balle	*/
-	posbally = posbally + speedbally;		/*	on ajoute la vitesse de la balle à la position de la balle	*/
-	
-	changeColor( 255, posbally, 255 );		/*	couleur de la balle */
-	drawCircle(posballx, posbally, R);		/*	on crée la structure de la balle avec la fonction drawCircle	*/
-	
+void draw_ball(void) {
+    changeColor(255, 255, 255);
+    drawCircle((int)ball.x, (int)ball.y, ball.radius);
 }
 
-//******brique*********//
-int inittab(){
-
-	int i, j;
-
-	 int posbx = ECARTA;
-	 int posby = ECARTO;
-	
-
-		for( i = 0; i < L; i++){
-			for( j = 0; j < COL; j++){
-
-				level[i][j].alive = 2;
-				level[i][j].posbx = posbx;
-				level[i][j].posby = posby;
-				level[i][j].posbx2 = posbx + LONGEUR;
-				level[i][j].posby2 = posby + HAUTEUR;
-				level[i][j].brick = level[i][j].alive;
-				
-			
-			posbx = posbx + LONGEUR + ECARTA;
-
-			}
-
-		posbx = ECARTA;
-		posby = posby + HAUTEUR + ECARTO ;
-
-		}
+void draw_bricks(void) {
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            if (level[i][j].active) {
+                if (level[i][j].life == 2) {
+                    changeColor(255, 100, 100);
+                } else if (level[i][j].life == 1) {
+                    changeColor(255, 200, 100);
+                }
+                
+                drawRect(level[i][j].x, level[i][j].y, 
+                        level[i][j].width, level[i][j].height);
+            }
+        }
+    }
 }
 
-int Drawbloc(){
-
-	changeColor(0,51,102);
-	int i, j;
-	//DetecCol();
-		
-	
-	for( i = 0; i < L; i++){
-		for( j = 0; j < COL; j++){
-			if(level[i][j].alive >= 1){
-				
-			changeColor(level[i][j].posbx,level[i][j].posby,200);
-
-				if (level[i][j].alive == 1)
-				{
-					changeColor(255, posballx, 0);
-				}
-			drawRect(level[i][j].posbx,level[i][j].posby, LONGEUR, HAUTEUR);
-			level[i][j].brick++;
-			}	
-		}
-	}
+void update_ball(void) {
+    ball.x += ball.vx;
+    ball.y += ball.vy;
 }
 
-
-
-//*******Game**Over*******//
-int Game_Over(){
-
-	if( posbally > 920 ){
-		printf("sorti de zone\n");
-
-		life--;
-		posballx = 350;
-		posbally = 880;
-		speedballx = 0;
-		speedbally = 0;
-		game_over = 1;
-	}
-
-	if (life == 0)
-	{
-		sprite(WINDOW_WIDTH/2-211, 410, "image/gameover.bmp");
-	}
+void check_collisions(void) {
+    if (ball.x - ball.radius <= 0 || ball.x + ball.radius >= WINDOW_WIDTH) {
+        ball.vx = -ball.vx;
+        if (ball.x - ball.radius <= 0) ball.x = ball.radius;
+        if (ball.x + ball.radius >= WINDOW_WIDTH) ball.x = WINDOW_WIDTH - ball.radius;
+    }
+    
+    if (ball.y - ball.radius <= 0) {
+        ball.vy = -ball.vy;
+        ball.y = ball.radius;
+    }
+    
+    if (ball_paddle_collision()) {
+        ball.vy = -fabs(ball.vy);
+        
+        double paddle_center = paddle.x + paddle.width / 2.0;
+        double distance_from_center = ball.x - paddle_center;
+        double ratio = distance_from_center / (paddle.width / 2.0);
+        
+        ball.vx = ratio * INITIAL_BALL_SPEED * 1.5;
+        
+        if (ball.vx > INITIAL_BALL_SPEED * 2) ball.vx = INITIAL_BALL_SPEED * 2;
+        if (ball.vx < -INITIAL_BALL_SPEED * 2) ball.vx = -INITIAL_BALL_SPEED * 2;
+    }
+    
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            if (level[i][j].active && ball_brick_collision(i, j)) {
+                level[i][j].life--;
+                if (level[i][j].life <= 0) {
+                    level[i][j].active = false;
+                    score += 10;
+                }
+                
+                ball.vy = -ball.vy;
+                return;
+            }
+        }
+    }
 }
 
-
-
-//*******Colision**mur**&**pad*****//
-
-int Drawcol(){
-		
-	Drawballe();
-	
-	//**Mur**//
-	if( posballx + speedballx < R | posballx + speedballx > 690){
-		speedballx = -speedballx;
-	} 
-		
-	if( posbally + speedbally < R){
-		speedbally = -speedbally;
-	}
-	
-
-	
-	//**Pad**//
-	if( posbally + R >= pos_pad_y && 
-		posbally - R <= pos_pad_y + 10 &&
-		posballx + R >= pos_pad_x && 
-		posballx - R <= pos_pad_x + 140){
-			
-		
-
-
-			if(pos_pad_x <= posballx || posballx >= pos_pad_x + 10){
-				printf("position extreme gauche\n");
-				speedbally = -5;
-				speedballx = -2;
-			}
-			
-			if(pos_pad_x + 11 <= posballx || posballx >= pos_pad_x + 65){
-				printf("position gauche\n");
-				speedbally = -2;
-				speedballx = -2;
-				
-			}
-			
-			if(pos_pad_x + 66 <= posballx || posballx >= pos_pad_x + 75){
-				printf("position centre\n");
-				speedballx = 0;
-				speedbally = -2; 
-				
-			}
-			
-			if(pos_pad_x + 76 <= posballx || posballx >= pos_pad_x + 129){
-				printf("position droite\n");
-				speedbally = -2;
-				speedballx = 2;
-				
-			}
-				
-			if(pos_pad_x + 130 <= posballx  || posballx >= pos_pad_x + 140){
-				printf("position extreme droite\n");
-				speedbally = -5;
-				speedballx = 2;
-				
-				
-			}
-			
-			//speedbally = -speedbally;	
-		
-
-		
-	}
+bool ball_paddle_collision(void) {
+    return (ball.y + ball.radius >= paddle.y &&
+            ball.y - ball.radius <= paddle.y + paddle.height &&
+            ball.x + ball.radius >= paddle.x &&
+            ball.x - ball.radius <= paddle.x + paddle.width);
 }
 
-//********Detec**Collision******//
-
-
-int DetecCol(){
-	
-	int i, j;
-
-	for( i = 0; i < L; i++){
-		for( j = 0; j < COL; j++){
-					
-				
-					if  ((posballx + R >= level[i][j].posbx ) && 
-						 (posballx - R <= level[i][j].posbx2) &&
-						 (posbally + R >= level[i][j].posby ) && 
-						 (posbally - R <= level[i][j].posby2)){
-
-						if( level[i][j].alive >= 1 ){
-
-							if (level[i][j].posbx == posballx || level[i][j].posbx2 == posballx )
-							{
-								speedballx = -4;
-							}
-							if (level[i][j].posby == posballx || level[i][j].posby2 == posballx )
-							{
-								speedballx = -4;
-							}
-
-							speedbally = -speedbally;
-							printf("brique\n");
-							level[i][j].alive--;
-							
-						
-						}
-					}
-				
-		}
-
-	}	
+bool ball_brick_collision(int i, int j) {
+    return (ball.x + ball.radius >= level[i][j].x &&
+            ball.x - ball.radius <= level[i][j].x + level[i][j].width &&
+            ball.y + ball.radius >= level[i][j].y &&
+            ball.y - ball.radius <= level[i][j].y + level[i][j].height);
 }
 
-/*		win 		*/
-int win(){
-	
-	
+void handle_game_over(void) {
+    if (ball.y > WINDOW_HEIGHT) {
+        lives--;
+        if (lives > 0) {
+            ball.x = WINDOW_WIDTH / 2;
+            ball.y = paddle.y - 20;
+            ball.vx = 0;
+            ball.vy = 0;
+            game_running = false;
+            game_over = true;
+        } else {
+            game_over = true;
+            game_running = false;
+        }
+    }
+}
 
-	for( int i = 0; i < L; i++){
-		for( int j = 0; j < COL; j++){
+void check_victory(void) {
+    bool bricks_remaining = false;
+    for (int i = 0; i < ROWS; i++) {
+        for (int j = 0; j < COLS; j++) {
+            if (level[i][j].active) {
+                bricks_remaining = true;
+                break;
+            }
+        }
+        if (bricks_remaining) break;
+    }
+    
+    if (!bricks_remaining) {
+        victory = true;
+        game_over = true;
+        game_running = false;
+    }
+}
 
-			if (level[i][j].brick == 0)
-			{
-				printf("win\n");
-			}
-		}
-	}
+void display_score(void) {
+    changeColor(255, 255, 255);
+    
+    for (int i = 0; i < lives; i++) {
+        drawCircle(20 + i * 30, 20, 8);
+    }
 }
 
