@@ -1,0 +1,31 @@
+# Build artifacts
+*.o
+bin/
+build/
+breakout
+casse-brique
+
+# Package files
+*.tar.gz
+*.zip
+
+# Editor files
+.vscode/
+.idea/
+*~
+.*.swp
+.*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Temporary files
+*.tmp
+*.log
